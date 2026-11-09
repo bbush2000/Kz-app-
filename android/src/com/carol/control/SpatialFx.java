@@ -571,7 +571,7 @@ final class SpatialFx {
         JSONObject tune;
         String codec = "";
         static final double[] PROF_HZ = {60, 250, 1000, 4000, 12000};
-        static final double[] GEQ_HZ = {20, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+        static final double[] GEQ_HZ = {31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
 
         static Recipe forMode(String mode, JSONObject tune, int width, int height, int surround, int center,
                               int lfe, int head, int lx, int ly, int distance) {

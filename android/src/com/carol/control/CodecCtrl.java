@@ -101,7 +101,7 @@ final class CodecCtrl {
             if (m != null && "usb".equals(m.kind)) {
                 UsbDac.get(ctx).setFormat(rate, bits);
                 out.put("ok", true);
-                out.put("msg", "USB exclusive will use " + rate + " Hz / " + bits + "-bit");
+                out.put("msg", "Phone output · " + rate + " Hz / " + bits + "-bit");
             } else {
                 BluetoothDevice d = liveDevice();
                 if (d == null) {

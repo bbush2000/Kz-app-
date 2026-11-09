@@ -211,26 +211,10 @@ final class UsbDac {
     }
 
     void onAttached() {
-        requestPerms();
-        if (exclusive) applyRoute();
         fire();
     }
 
     void requestPerms() {
-        if (um == null) return;
-        try {
-            HashMap<String, UsbDevice> map = um.getDeviceList();
-            if (map == null) return;
-            PendingIntent pi = PendingIntent.getBroadcast(ctx, 0, new Intent(PERM),
-                    Build.VERSION.SDK_INT >= 31
-                            ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
-                            : PendingIntent.FLAG_UPDATE_CURRENT);
-            for (UsbDevice d : map.values()) {
-                if (d == null || um.hasPermission(d)) continue;
-                if (isAudioUsb(d)) um.requestPermission(d, pi);
-            }
-        } catch (Exception ignored) {
-        }
     }
 
     private void applyRoute() {
@@ -404,8 +388,6 @@ final class UsbDac {
         public void onReceive(Context c, Intent i) {
             if (i == null || i.getAction() == null) return;
             if (PERM.equals(i.getAction()) || UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction())) {
-                if (exclusive) applyRoute();
-                else requestPerms();
                 fire();
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction())) {
                 stopHold();

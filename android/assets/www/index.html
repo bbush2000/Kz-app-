@@ -153,12 +153,12 @@ const PEQ_HZ=[20,62,125,250,500,1000,2000,4000,8000,16000];
 const native=typeof CarolNative!=="undefined";
 function defaultPeq(){return PEQ_HZ.map(f=>({f:f,g:0,q:12,t:"peak"}))}
 function ensurePeq(){
-  if(!S.tune.peq) S.tune.peq=defaultPeq();
-  while(S.tune.peq.length<10) S.tune.peq.push({f:PEQ_HZ[S.tune.peq.length],g:0,q:12,t:"peak"});
-  S.tune.peq=S.tune.peq.slice(0,10);
-  S.tune.peq.forEach((b,i)=>{
-    b.f=Math.max(20,Math.min(20000,b.f|0));
-    if(i===9 && b.f===20000) b.f=16000;
+  if(!S.tune.peq || !S.tune.peq.length) S.tune.peq=defaultPeq();
+  S.tune.peq.forEach(b=>{
+    b.f=Math.max(20,Math.min(20000, b.f|0));
+    b.g=Math.max(-12,Math.min(12, Math.round((+b.g||0)*10)/10));
+    if(!isFinite(b.g)) b.g=0;
+    b.q=Math.max(3,Math.min(80, b.q|0 || 12));
     if(!b.t) b.t="peak";
   });
 }
@@ -185,7 +185,7 @@ function peqNumBox(i,key,val,min,max,step,unit){
   return `<span class="peqin"><input type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${val}" data-peqnum="${i}-${key}"/><em>${unit}</em></span>`;
 }
 const S={page:"home",mode:"disconnected",connecting:false,name:"Carol",model:"carol",chip:false,ancTable:{count:-1,max:0},ancFix:"",adaptive:null,ancMask:-1,anc:"off",ancLock:0,ancPct:100,work:"normal",ldac:false,fwEq:0,keys:{},firmware:"—",ota:"idle",otaMsg:"",otaNew:"",kzApp:false,volume:22,eq:"standard",eqView:"graphic",autoEq:"",spatial:"off",mic:{mute:false,listen:false,geq:[0,0,0,0,0,0,0,0,0,0]},fit:{phase:"idle",left:null,right:null,msg:""},tune:{width:94,height:90,surround:92,center:38,lfe:42,head:50,lx:50,ly:42,distance:56,room:0,reflect:20,decay:20,bassOn:0,bass:0,normOn:0,norm:0,voiceOn:0,voice:0,dsee:0,dseeSbc:0,dseeLdac:0,dseeAptx:0,preamp:0,bypass:0,cross:35,geq:[0,0,0,0,0,0,0,0,0,0],peq:[{f:20,g:0,q:12},{f:62,g:0,q:12},{f:125,g:0,q:12},{f:250,g:0,q:12},{f:500,g:0,q:12},{f:1000,g:0,q:12},{f:2000,g:0,q:12},{f:4000,g:0,q:12},{f:8000,g:0,q:12},{f:16000,g:0,q:12}]},devices:[],scanning:false,error:null,absVolOff:false,battery:{left:null,right:null,case:null}};
-S.prompt=false;S.ancWant="";S.ancHold=0;S.ancSplit=false;S.findOn="";S.pair=null;S.pairApplied=false;S.sysBatt=null;
+S.prompt=false;S.workSent=false;S.promptSent=false;try{if(localStorage.carolPrompt==="1")S.prompt=true;if(localStorage.carolWork==="game")S.work="game"}catch(e){}S.ancWant="";S.ancHold=0;S.ancSplit=false;S.findOn="";S.pair=null;S.pairApplied=false;S.sysBatt=null;
 S.ancPctSupported=false;S.ancRestoring=false;S.ancPctHold=0;S.transPct=100;S.transPctSupported=false;S.transPctHold=0;
 function isPro(){return cap().id==="carol_pro"}
 function isAn01(){return cap().id==="an01"}
@@ -839,7 +839,7 @@ window.onCarolEvent=function(ev){
     loadRoster();
     if(S.page==="home"||S.page==="settings"||S.page==="device") paint(true);
   }
-  else if(ev.type==="connected"){S.demo=false;S.connecting=false;S.mode=ev.usb?"usb":"ble";S.name=ev.name||"KZ";S.model=ev.model||"kz";S.chip=!!ev.chip;S.linkedAt=Date.now();S.error=null;S.ancSplit=false;S.pairApplied=false;S.inearSent=false;if(ev.id)S.activeId=ev.id;try{S.absVolOff=!!CarolNative.absVolOff();CarolNative.tryUnlock();loadRoster();pullNativeState();ensurePeq();pullMic();loadLost();loadCodec();loadShell();loadPair();applyPairMix()}catch(e){}armClassic();if(S.page!=="device")go("device");else paint(true)}
+  else if(ev.type==="connected"){S.demo=false;S.connecting=false;S.mode=ev.usb?"usb":"ble";S.name=ev.name||"KZ";S.model=ev.model||"kz";S.chip=!!ev.chip;S.linkedAt=Date.now();S.error=null;S.ancSplit=false;S.pairApplied=false;S.inearSent=false;S.workSent=false;S.promptSent=false;if(ev.id)S.activeId=ev.id;try{S.absVolOff=!!CarolNative.absVolOff();CarolNative.tryUnlock();loadRoster();pullNativeState();ensurePeq();pullMic();loadLost();loadCodec();loadShell();loadPair();applyPairMix()}catch(e){}armClassic();if(S.page!=="device")go("device");else paint(true)}
   else if(ev.type==="roster"){applyRoster(ev);if(S.page==="home"||S.page==="device")paint(true)}
   else if(ev.type==="chip"){
     const ok=!!ev.ok;
@@ -870,6 +870,16 @@ window.onCarolEvent=function(ev){
     pushLog("link "+(ev.state||fmtEv(ev)));
     const pill=document.getElementById("linkpill");
     if(pill) pill.textContent=S.link+(S.mtu?(" · MTU "+S.mtu):"");
+  }
+  else if(ev.type==="ancsaved"){
+    S.ancSaved=ev.mode||S.anc||"anc";
+    const el=document.getElementById("ancsaved");
+    const l=ev.l, r=ev.r;
+    const txt=ev.ok
+      ?"The buds stored 512 in the table this app can read. The hold button does not load that table. It reloads the factory gain, and there is no command in this chip that replaces it."
+      :"Buds kept max "+(ev.ml==null?"?":ev.ml)+"/"+(ev.mr==null?"?":ev.mr)+" level "+(l==null?"?":l)+"/"+(r==null?"?":r)+".";
+    if(el) el.textContent=txt;
+    pushLog("attr14 readback L="+l+" R="+r+" ok="+ev.ok);
   }
   else if(ev.type==="debug"){
     if(ev.mtu!=null) S.mtu=ev.mtu|0;
@@ -1185,6 +1195,7 @@ function device(){
       ${cap().anc && !classicFallback()?(chipLive()?row("noise","noiseReduction.png",t("noise_control"), `<span id="ancsub">${ancLabel()}</span>`):`<div class="note">${t("anc_on_device")}</div>`):""}
       ${row("spatial","soundMode2.png",t("spatial_audio"),spatLabel()+" · "+t("phone_mix_short"))}
       ${row("codec","ldac.png",t("codec_format"), codecSummary())}
+      ${codecQuick()}
       ${chipLive()?row("firmware","clock.png",t("factory_reset"),t("factory_reset_sub")):""}
       ${row("manual","set-help.png",t("product_manual"), modelLabel()+" "+t("guide"))}
       ${row("eq","soundMode.png",t("equalizer"), chipLive()?t("eq_fw"):t("eq_peq"))}
@@ -1196,11 +1207,11 @@ function device(){
     ${S.dual?`<div class="card"><div class="note">${t("dual_card")}</div></div>`:""}
     ${(S.ldac&&hasLdac()&&!S.dual)?`<div class="card"><div class="note">${t("ldac_card")}</div></div>`:""}
     ${chipLive()?`<div class="card">
+      <button class="item" data-act="prompt"><img class="ic" src="icons/promptTone.png" alt=""/><div><div class="t">${t("prompt_tone")}</div><div class="b">${t("prompt_d")}</div></div><span class="chev">${S.prompt?t("on"):t("off")}</span></button>
       <button class="item" data-act="inear"><img class="ic" src="icons/earphone.png" alt=""/><div><div class="t">${t("inear")}</div><div class="b">${t("inear_d")}</div></div><span class="chev">${S.inear?t("on"):t("off")}</span></button>
+      ${game?`<button class="item" data-act="game"><img class="ic" src="icons/gameMode.png" alt=""/><div><div class="t">${t("game_mode")}</div><div class="b" id="gamesub">${S.work==="game"?t("game_on"):t("game_off")}</div></div><span class="chev" id="gamechev">${S.work==="game"?t("on"):t("off")}</span></button>`:""}
     </div>`:""}
-    ${chipLive()&&game?`<div class="card">
-      <button class="item" data-act="game"><img class="ic" src="icons/gameMode.png" alt=""/><div><div class="t">${t("game_mode")}</div><div class="b" id="gamesub">${S.work==="game"?t("game_on"):t("game_off")}</div></div><span class="chev" id="gamechev">${S.work==="game"?t("on"):t("off")}</span></button>
-    </div>`:`<div class="card"><div class="note">${S.absVolOff?t("absvol_ok"):t("absvol_need")}</div></div>`}
+    ${S.absVolOff?"":`<div class="card"><div class="note">${t("absvol_need")}</div></div>`}
   </div>`;
 }
 function starbitModes(){
@@ -1296,8 +1307,19 @@ function loadCodec(){
 }
 function codecSummary(){
   const a=S.audio||{};
-  if(a.current) return a.current;
-  return codecName(a.codec||"aac")+" · "+rateLab(a.rate||44100)+" · "+(a.bits||16)+"-bit";
+  let s=codecName(a.codec||"aac")+" · "+rateLab(a.rate||44100)+" · "+(a.bits||16)+"-bit";
+  if((a.codec||"")==="ldac"){
+    const q={1000:"990 kbps",1001:"660 kbps",1002:"330 kbps",1003:"adaptive"}[+a.quality||1000];
+    if(q) s+=" · "+q;
+  }
+  if(a.current) s=String(a.current)+" · "+s;
+  return s;
+}
+function codecQuick(){
+  const caps=codecCaps().filter(c=>c==="sbc"||c==="aac"||c==="ldac");
+  if(caps.length<2) return "";
+  const cur=(S.audio&&S.audio.codec)||"aac";
+  return `<div class="seg3" style="padding:0 12px 12px">${caps.map(c=>`<button class="tile ${cur===c?"on":""}" data-act="codec" data-k="c" data-v="${c}"><div class="n">${codecName(c)}</div></button>`).join("")}</div>`;
 }
 function ratesFor(codec){
   let r=(cap().rates||[44100,48000]).slice();
@@ -1566,6 +1588,7 @@ function applyPairMix(force){
     if(auto && changed) showUndo(prev);
   }
   applySavedInEar();
+  applySavedChip();
 }
 function sameGeq(a,b){
   if(!a||!b||a.length!==b.length) return !a&&!b;
@@ -1613,6 +1636,27 @@ function applySavedInEar(){
   S.inearSent=true;
   nativeCall("setInEar", S.inear);
 }
+function applySavedChip(){
+  if(S.demo||!chipLive()) return;
+  clearTimeout(applySavedChip._t);
+  applySavedChip._t=setTimeout(()=>{
+    if(!chipLive()) return;
+    try{
+      if(!S.workSent && localStorage.carolWork==="game"){
+        S.work="game"; S.workSent=true;
+        nativeCall("setWork","game");
+      } else S.workSent=true;
+    }catch(e){}
+    try{
+      if(!S.promptSent && localStorage.carolPrompt!=null){
+        S.prompt=localStorage.carolPrompt==="1";
+        S.promptSent=true;
+        nativeCall("setPrompt", !!S.prompt);
+      } else S.promptSent=true;
+    }catch(e){}
+    if(S.page==="device"||S.page==="settings") paint(false);
+  }, 1200);
+}
 function armMatchWatch(){
   clearTimeout(window._matchWatch);
   window._matchWatch=setTimeout(()=>{
@@ -1644,17 +1688,12 @@ function applyAutoEq(p){
   if(p.geq) S.tune.geq=p.geq.slice();
   ensurePeq();
   if(p.peq && p.peq.length){
-    const next=defaultPeq();
-    p.peq.forEach((b,i)=>{
-      if(i>=10) return;
-      next[i]={
-        f:Math.max(20,Math.min(20000, b.f|0)),
-        g:Math.max(-12,Math.min(12, Math.round((+b.g||0)*10)/10)),
-        q:Math.max(3,Math.min(80, b.q|0)),
-        t:b.t||"peak"
-      };
-    });
-    S.tune.peq=next;
+    S.tune.peq=p.peq.map(b=>({
+      f:Math.max(20,Math.min(20000, b.f|0)),
+      g:Math.max(-12,Math.min(12, Math.round((+b.g||0)*10)/10)),
+      q:Math.max(3,Math.min(80, b.q|0 || 12)),
+      t:b.t||"peak"
+    }));
     S.eqView="peq";
   } else {
     const hz=(window.KZ_AUTOEQ&&KZ_AUTOEQ.bands)||PEQ_HZ;
@@ -1673,7 +1712,7 @@ function creditOf(p){
 }
 function profilePack(){
   return {
-    v:1, app:"Carol-Control", ver:"2.24.17",
+    v:1, app:"Carol-Control", ver:"2.24.30",
     model:cap().id, name:modelLabel(),
     spatial:S.spatial, tune:S.tune,
     autoEq:S.autoEq, eqTarget:S.eqTarget, eqView:S.eqView,
@@ -1689,7 +1728,7 @@ function exportJson(){
   nativeCall("shareText", "KZ profile "+modelLabel(), body);
 }
 function exportWavelet(){
-  const hz=PEQ_HZ;
+  const hz=[31,62,125,250,500,1000,2000,4000,8000,16000];
   const g=S.tune.geq||[];
   const line="GraphicEQ: "+hz.map((f,i)=>f+" "+(g[i]||0)).join("; ");
   nativeCall("shareText", "Wavelet GraphicEQ · "+modelLabel(), line);
@@ -1735,16 +1774,13 @@ function parseImport(text){
   const filters=[...t.matchAll(/Filter\s+\d+:\s+ON\s+(\w+)\s+Fc\s+([\d.]+)\s+Hz\s+Gain\s+([-0-9.]+)\s+dB\s+Q\s+([\d.]+)/gi)];
   if(filters.length){
     const map={PK:"peak",LSC:"ls",HSC:"hs",LS:"ls",HS:"hs",HP:"hp",LP:"lp",PEAKING:"peak",LOWSHELF:"ls",HIGHSHELF:"hs"};
-    const next=defaultPeq();
-    filters.slice(0,10).forEach((m,i)=>{
-      next[i]={
-        t:map[(m[1]||"PK").toUpperCase()]||"peak",
-        f:Math.max(20,Math.min(20000, Math.round(+m[2]))),
-        g:Math.max(-12,Math.min(12, Math.round(+m[3]*10)/10)),
-        q:Math.max(3,Math.min(80, Math.round((+m[4])*10)))
-      };
-    });
-    S.tune.peq=next;
+    const next=filters.map(m=>({
+      t:map[(m[1]||"PK").toUpperCase()]||"peak",
+      f:Math.max(20,Math.min(20000, Math.round(+m[2]))),
+      g:Math.max(-12,Math.min(12, Math.round(+m[3]*10)/10)),
+      q:Math.max(3,Math.min(80, Math.round((+m[4])*10)))
+    }));
+    S.tune.peq=next.length?next:defaultPeq();
     S.eqView="peq";
     sendTune(true);
     return "Imported "+filters.length+" parametric filters";
@@ -2116,6 +2152,7 @@ function finishHear(){
   ensurePeq();
   const f=[250,500,1000,2000,4000,8000];
   S.tune.peq.forEach((b,i)=>{
+    if(i>9) return;
     if(i<3){ b.f=PEQ_HZ[i]; b.g=0; b.q=12; b.t="peak"; }
     else if(i<9){ b.f=f[i-3]; b.g=core[i-3]; b.q=14; b.t="peak"; }
     else { b.f=8000; b.g=core[5]; b.q=7; b.t="hs"; }
@@ -2124,8 +2161,68 @@ function finishHear(){
   nativeCall("stopHear");
   applyFoundEq(g, true);
 }
+function loadEqLib(){
+  try{ const a=JSON.parse(localStorage.carolEqLib||"[]"); S.eqLib=Array.isArray(a)?a:[]; }
+  catch(e){ S.eqLib=[]; }
+}
+function saveEqLib(){
+  try{ localStorage.carolEqLib=JSON.stringify(S.eqLib||[]); }catch(e){}
+}
+function uniqueEqName(name){
+  let n=(name||"").trim()||"Custom EQ";
+  const used=new Set((S.eqLib||[]).map(p=>(p.name||"").toLowerCase()));
+  if(!used.has(n.toLowerCase())) return n;
+  let i=2;
+  while(used.has((n+" "+i).toLowerCase())) i++;
+  return n+" "+i;
+}
+function saveEqProfile(name){
+  ensurePeq();
+  loadEqLib();
+  const n=uniqueEqName(name);
+  const p={
+    id:"eq"+Date.now(),
+    name:n,
+    geq:(S.tune.geq||[]).slice(),
+    peq:JSON.parse(JSON.stringify(S.tune.peq)),
+    preamp:S.tune.preamp||0,
+    eqView:S.eqView||"peq"
+  };
+  S.eqLib.unshift(p);
+  S.eqProf=p.id;
+  saveEqLib();
+  return n;
+}
+function applyEqProfile(p){
+  if(!p) return;
+  if(p.geq && p.geq.length) S.tune.geq=p.geq.slice();
+  if(p.peq && p.peq.length) S.tune.peq=JSON.parse(JSON.stringify(p.peq));
+  if(p.preamp!=null) S.tune.preamp=p.preamp;
+  if(p.eqView) S.eqView=p.eqView;
+  S.tune.bypass=0;
+  S.eqProf=p.id||"";
+  S.autoEq="";
+  ensurePeq();
+  nativeCall("setEqBypass", false);
+  sendTune(true);
+}
+function eqEsc(s){
+  return String(s==null?"":s).replace(/&/g,"\u0026amp;").replace(/</g,"\u0026lt;").replace(/>/g,"\u0026gt;").replace(/"/g,"\u0026quot;");
+}
+function eqLibBox(){
+  loadEqLib();
+  const rows=(S.eqLib||[]).map(p=>`<div class="item"><div><div class="t">${eqEsc(p.name)}</div><div class="b">${(p.peq&&p.peq.length)||0} ${t("peq_bands")}</div></div>
+    <span style="display:flex;gap:6px;flex-shrink:0"><button class="btn btn-s" data-act="eqprof" data-id="${eqEsc(p.id)}">${t("eq_load")}</button><button class="btn btn-s" data-act="eqprofdel" data-id="${eqEsc(p.id)}">${t("eq_del")}</button></span></div>`).join("");
+  return `<p class="kicker" style="margin-top:18px">${t("eq_profiles")}</p>
+  <div class="card" style="padding:12px 14px">
+    <input id="eqprofname" placeholder="${t("eq_name_ph")}" style="width:100%;background:#111;color:#fff;border:1px solid #333;border-radius:10px;padding:12px;font-size:15px;min-height:48px"/>
+    <button class="btn btn-p" style="margin-top:8px" data-act="eqprofsave">${t("eq_save_new")}</button>
+    <p class="muted" style="margin-top:8px">${eqEsc(S.eqMsg||t("eq_save_d"))}</p>
+    ${rows?`<div style="margin-top:4px">${rows}</div>`:""}
+  </div>`;
+}
 function eq(){
-  const hz=["20","62","125","250","500","1k","2k","4k","8k","16k"];
+  const hz=["31","62","125","250","500","1k","2k","4k","8k","16k"];
   if(!S.tune.geq||S.tune.geq.length<10) S.tune.geq=[0,0,0,0,0,0,0,0,0,0];
   if(S.tune.preamp==null) S.tune.preamp=0;
   if(S.tune.bypass==null) S.tune.bypass=0;
@@ -2150,6 +2247,7 @@ function eq(){
     <input class="slider" type="range" min="-12" max="12" step="0.1" value="${b.g}" data-peq="${i}-g"/>`}
     <div class="lab"><span>${pass?t("res_q"):t("q")}</span>${peqNumBox(i,"q",(b.q/10).toFixed(1),0.3,8,0.1,"Q")}</div>
     <input class="slider" type="range" min="3" max="80" step="1" value="${b.q}" data-peq="${i}-q"/>
+    <button class="btn btn-s" style="margin:8px 0 4px" data-act="peqrm" data-v="${i}">${t("peq_remove")}</button>
   </div>`;
   }).join("");
   return `${backBar()}<div class="pad" style="padding-top:8px"><p class="kicker">${spatLabel()} · ${t("live_mix")}</p>
@@ -2175,7 +2273,10 @@ function eq(){
     <button class="${S.eqView==="graphic"?"on":""}" data-act="eqview" data-v="graphic">${t("graphic_10")}</button>
     <button class="${S.eqView==="peq"?"on":""}" data-act="eqview" data-v="peq">${t("parametric")}</button>
   </div>
-  ${S.eqView==="peq"?`<div class="card" style="margin-top:12px">${peq}</div>`:graphic}
+  ${S.eqView==="peq"?`<div class="card" style="margin-top:12px">${peq}
+    <div style="padding:12px"><button class="btn btn-g" data-act="peqadd">${t("peq_add")}</button>
+    <p class="muted" style="margin-top:8px">${t("peq_add_d")}</p></div></div>`:graphic}
+  ${eqLibBox()}
   <button class="btn btn-p" style="margin-top:12px" data-act="findeq">${t("find_eq")}</button>
   <p class="muted" style="margin-top:6px">${t("find_eq_d")}</p>
   <button class="btn btn-s" style="margin-top:12px" data-act="eqreset">${t("reset_eq")}</button>
@@ -2300,7 +2401,7 @@ function settings(){
   <div class="card">
     <button class="item" data-act="browse"><img class="ic" src="icons/earphone.png" alt=""/><div><div class="t">${t("browse_title")}</div><div class="b">${t("demo")}</div></div><span class="chev">›</span></button>
     ${row("help","set-help.png",t("help"),t("help_sub"))}
-    ${row("about","set-aboutUs.png",t("about_us"),t("brand")+" 2.24.17")}
+    ${row("about","set-aboutUs.png",t("about_us"),t("brand")+" 2.24.30")}
   </div>
   ${langPicker()}
   <div class="card" style="margin-top:12px">
@@ -2450,8 +2551,48 @@ function act(el){
     S.tune.preamp=0;
     S.tune.bypass=0;
     S.autoEq="";
+    S.eqProf="";
     nativeCall("setEqBypass", false);
     sendTune(true);paint(true);
+  }
+  else if(a==="peqadd"){
+    ensurePeq();
+    const last=S.tune.peq[S.tune.peq.length-1];
+    const f=last?Math.min(20000, Math.max(20, Math.round((last.f||1000)*1.25))):1000;
+    S.tune.peq.push({f:f,g:0,q:12,t:"peak"});
+    S.eqView="peq";
+    S.eqProf="";
+    sendTune(true);
+    paint(true);
+  }
+  else if(a==="peqrm"){
+    ensurePeq();
+    const i=+el.dataset.v;
+    if(i>=0 && i<S.tune.peq.length) S.tune.peq.splice(i,1);
+    if(!S.tune.peq.length) S.tune.peq=[{f:1000,g:0,q:12,t:"peak"}];
+    S.eqProf="";
+    sendTune(true);
+    paint(true);
+  }
+  else if(a==="eqprofsave"){
+    const box=document.getElementById("eqprofname");
+    const name=(box&&box.value||"").trim();
+    if(!name){ S.eqMsg=t("eq_need_name"); paint(true); return; }
+    const saved=saveEqProfile(name);
+    S.eqMsg=t("eq_saved_as", saved);
+    paint(true);
+  }
+  else if(a==="eqprof"){
+    const p=(S.eqLib||[]).find(x=>x.id===el.dataset.id);
+    if(!p) return;
+    applyEqProfile(p);
+    paint(true);
+  }
+  else if(a==="eqprofdel"){
+    S.eqLib=(S.eqLib||[]).filter(x=>x.id!==el.dataset.id);
+    if(S.eqProf===el.dataset.id) S.eqProf="";
+    saveEqLib();
+    paint(true);
   }
   else if(a==="geqpre"){
     const p={flat:[0,0,0,0,0,0,0,0,0,0],bass:[6,5,3,1,0,-1,-1,0,0,0],voice:[-2,-1,0,2,4,5,3,1,0,-1],treble:[-1,0,0,0,1,2,3,4,5,6],
@@ -2574,12 +2715,7 @@ function act(el){
     nativeCall("matchEars", mode);
     armMatchWatch();
   }
-  else if(a==="saveanc"){
-    if(!chipLive()) return;
-    const mode=S.anc||"off";
-    pushLog("save mode "+mode);
-    nativeCall("saveAnc", mode);
-  }
+  else if(a==="saveanc"){ return; }
   else if(a==="applypair"){
     loadPair();
     if(!S.pair) return;
@@ -2591,7 +2727,7 @@ function act(el){
     }
     paint(true);
   }
-  else if(a==="sharelog"){nativeCall("shareText", "KZ ANC debug 2.24.17", (S.log||[]).join("\n")||"(empty)")}
+  else if(a==="sharelog"){nativeCall("shareText", "KZ ANC debug 2.24.30", (S.log||[]).join("\n")||"(empty)")}
   else if(a==="lang"){
     const id=el.dataset.v;
     const apply=()=>{ if(typeof setCarolLang==="function") setCarolLang(id); paint(true); };
@@ -2610,6 +2746,7 @@ function act(el){
   else if(a==="game"){
     if(!chipLive()) return;
     S.work=S.work==="game"?"normal":"game";
+    try{localStorage.carolWork=S.work}catch(e){}
     nativeCall("setWork", S.work);
     if(!patchGame()) paint(false);
   }
@@ -2680,10 +2817,9 @@ function act(el){
     nativeCall("setDual", !!S.dual);
     if(!patchChev("dual", S.dual, S.dual?t("dual_on"):t("dual_off"))) paint(true);
   }
-  else if(a==="prompt"){S.prompt=!S.prompt; nativeCall("setPrompt", !!S.prompt); if(!patchChev("prompt", S.prompt, S.prompt?t("on"):t("off"))) paint(true)}
+  else if(a==="prompt"){S.prompt=!S.prompt; try{localStorage.carolPrompt=S.prompt?"1":"0"}catch(e){} nativeCall("setPrompt", !!S.prompt); if(!patchChev("prompt", S.prompt, S.prompt?t("on"):t("off"))) paint(true)}
   else if(a==="inear"){S.inear=!S.inear;S.inearKnown=true;S.inearSent=true; nativeCall("setInEar", !!S.inear); savePair(false); if(!patchChev("inear", S.inear, null)) paint(true)}
   else if(a==="usbdac"){
-    nativeCall("requestUsb");
     S.model=S.usb.model||"typec";
     S.name=S.usb.name||S.usb.label||"KZ USB-C";
     S.mode="usb"; S.chip=false;

@@ -103,6 +103,9 @@ final class BleBridge {
     private final byte[][] ancVm = new byte[3][];
     /** First copy of the chip's mode list. Never replaced by a live write. */
     private final byte[][] ancFactory = new byte[3][];
+    /** Last attribute-14 slots, updated only from the stored table. */
+    private final byte[][] ancStored = new byte[3][];
+    private volatile boolean ancTableBusy;
     private String fwVersion = "";
     private String fwAuth = "";
     private String fwProj = "";
@@ -1431,6 +1434,7 @@ final class BleBridge {
                     if (mode >= 0 && mode <= 2) {
                         byte[] one = Arrays.copyOfRange(val, o, o + 9);
                         ancVm[mode] = one;
+                        ancStored[mode] = Arrays.copyOf(one, 9);
                         if (ancFactory[mode] == null && flagMax(u16(one, 1)) && flagMax(u16(one, 5))) {
                             ancFactory[mode] = Arrays.copyOf(one, 9);
                         }
@@ -1461,7 +1465,7 @@ final class BleBridge {
                 dbg("buds anc=" + m + " bytes=" + val.length + " agree=" + agree
                         + (val.length >= 9 ? (" L=" + u16(val, 3) + " R=" + u16(val, 7)
                         + " flag1=" + u16(val, 1) + " flag5=" + u16(val, 5)) : ""));
-                if (val.length >= 9 && !ancFlagRepaired && !ancRestoring && (mode == 1 || mode == 2)
+                if (val.length >= 9 && !ancFlagRepaired && !ancRestoring && !ancTableBusy && (mode == 1 || mode == 2)
                         && flagMax(u16(val, 1)) && flagMax(u16(val, 3)) && saneDepth(u16(val, 5))) {
                     ancFlagRepaired = true;
                     final int modeN = mode;
@@ -2027,10 +2031,6 @@ final class BleBridge {
         DeviceRoster.setActive(ctx, id);
         SpatialFx.get(ctx).bindDevice(id);
         if (id.startsWith("usb:")) {
-            try {
-                UsbDac.get(ctx).setExclusive(true);
-            } catch (Exception ignored) {
-            }
             JSONObject row = DeviceRoster.item(ctx, id);
             String name = row != null ? row.optString("name", "USB-C") : "USB-C";
             String model = row != null ? row.optString("model", "typec") : "typec";
@@ -2171,6 +2171,21 @@ final class BleBridge {
             }
             dbg("anc write via=" + via() + " spp=" + (sppOut != null) + " gatt=" + (writeChar != null));
             writePkt(JlProtocol.setAncMode(m, nextSn()));
+            if (m == 1) {
+                sleepQuiet(420);
+                byte[] vm = fullAnc();
+                dbg("anc full L=" + u16(vm, 3) + " R=" + u16(vm, 7));
+                for (int i = 0; i < 3; i++) {
+                    writePkt(JlProtocol.setCurrentVm(vm, nextSn()));
+                    sleepQuiet(220);
+                }
+                sleepQuiet(480);
+                writePkt(JlProtocol.setCurrentVm(vm, nextSn()));
+                sleepQuiet(180);
+                writePkt(JlProtocol.setCurrentVm(vm, nextSn()));
+                ancVm[1] = Arrays.copyOf(vm, 9);
+                ancFactory[1] = Arrays.copyOf(vm, 9);
+            }
             boolean g = writePkt(JlProtocol.getAnc(nextSn()));
             dbg("anc get " + (g ? "ok" : "FAIL") + " waiting for buds…");
         });
@@ -2246,10 +2261,6 @@ final class BleBridge {
         byte[] vm = liveBoth(modeN);
         if (modeN == 1 || modeN == 2) {
             byte[] kick = liveBoth(modeN == 1 ? 2 : 1);
-            int depth = u16(vm, 3);
-            putU16(kick, 3, depth);
-            putU16(kick, 5, depth);
-            putU16(kick, 7, depth);
             dbg("wake left via mode " + (kick[0] & 0xFF));
             writePkt(JlProtocol.setCurrentVm(kick, nextSn()));
             sleepQuiet(280);
@@ -2261,16 +2272,29 @@ final class BleBridge {
         }
     }
 
+    /** Official layout only. Never park the gain in the max-flag slots. */
     private byte[] liveBoth(int mode) {
-        byte[] base = vmSave(mode);
-        int depth = mode == 0 ? 0 : u16(base, 3);
+        return vmSave(mode);
+    }
+
+    /** ANC slot at full scale: max and level are both 512. 16384 in the max made the button ignore the level. */
+    private byte[] fullAnc() {
         byte[] vm = new byte[9];
-        vm[0] = (byte) mode;
-        putU16(vm, 1, u16(base, 1));
-        putU16(vm, 3, depth);
-        putU16(vm, 5, depth);
-        putU16(vm, 7, depth);
+        vm[0] = 1;
+        putU16(vm, 1, 512);
+        putU16(vm, 3, 512);
+        putU16(vm, 5, 512);
+        putU16(vm, 7, 512);
         return vm;
+    }
+
+    /** Last real packet for this mode. Does not invent a new gain. */
+    private byte[] slotCopy(int mode) {
+        byte[] vm = (mode >= 0 && mode <= 2) ? ancVm[mode] : null;
+        if (vm != null && vm.length >= 9 && (vm[0] & 0xFF) == mode) return Arrays.copyOf(vm, 9);
+        vm = (mode >= 0 && mode <= 2) ? ancFactory[mode] : null;
+        if (vm != null && vm.length >= 9 && (vm[0] & 0xFF) == mode) return Arrays.copyOf(vm, 9);
+        return null;
     }
 
     /** Flags at 1 and 5, same gain at 3 and 7. Jieli VoiceMode, the slot the hold button loads. */
@@ -2454,23 +2478,54 @@ final class BleBridge {
                 + ",\"transSupported\":" + transFullSet + ",\"transPct\":" + transPct + "}");
     }
 
-    /**
-     * Store the mode the user is hearing into the table the hold button loads.
-     * Only this mode is replaced. The other two slots are left as last saved.
-     */
+    /** ANC is not written into the bud table. The hold button keeps the factory gain. */
     void saveAncMode(String mode) {
-        final int m = "anc".equals(mode) ? 1 : "transparency".equals(mode) ? 2 : 0;
-        io.execute(() -> {
-            if (writeChar == null && sppOut == null) {
-                dbg("save mode FAIL no radio");
-                return;
-            }
-            ui.removeCallbacks(ancPersistRun);
-            ancPersistArmed = false;
-            writeEqual(m);
-            dbg("save mode " + m);
-            emit("{\"type\":\"debug\",\"msg\":\"saved mode " + m + " on the buds\"}");
-        });
+        dbg("save anc ignored");
+    }
+
+    /** Attribute 14 slot. Only the Noise reduction currents are forced to 512. */
+    private byte[] ancSlot(int mode, int current) {
+        byte[] raw = ancStored[mode] != null ? ancStored[mode] : ancFactory[mode];
+        if (raw == null) raw = ancVm[mode];
+        if (raw != null && raw.length >= 9 && mode != 1) return Arrays.copyOf(raw, 9);
+        byte[] vm = (raw != null && raw.length >= 9) ? Arrays.copyOf(raw, 9) : new byte[9];
+        vm[0] = (byte) mode;
+        if (mode != 1) {
+            int keep = mode == 2 ? 0x012C : 0;
+            putU16(vm, 1, 0x4000);
+            putU16(vm, 3, keep);
+            putU16(vm, 5, 0x4000);
+            putU16(vm, 7, keep);
+            return vm;
+        }
+        putU16(vm, 1, 512);
+        putU16(vm, 3, 512);
+        putU16(vm, 5, 512);
+        putU16(vm, 7, 512);
+        return vm;
+    }
+
+    private byte[] forceFull(byte[] anc) {
+        byte[] vm = Arrays.copyOf(anc, 9);
+        vm[0] = 1;
+        putU16(vm, 1, 512);
+        putU16(vm, 3, 512);
+        putU16(vm, 5, 512);
+        putU16(vm, 7, 512);
+        return vm;
+    }
+
+    /** Transparency slot for a table write. Never copies the ANC gain into it. */
+    private byte[] transKeep() {
+        byte[] vm = slotCopy(2);
+        if (vm != null) return vm;
+        vm = new byte[9];
+        vm[0] = 2;
+        putU16(vm, 1, 0x4000);
+        putU16(vm, 3, 0x012C);
+        putU16(vm, 5, 0x4000);
+        putU16(vm, 7, 0x012C);
+        return vm;
     }
 
     private int ancAutoMode = -1;
